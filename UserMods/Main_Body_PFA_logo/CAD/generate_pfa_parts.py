@@ -139,7 +139,9 @@ def main():
         W_body = invert(T, W_dif)
         assert cav[0].buffer(-0.3).contains(W_body)
         zt = wall_top(body, win)
-        fill = win.buffer(0.35, join_style=2).union(section_window(body, 0.02))
+        # The stock window has a face chamfer; widen the z=0.02 outline to cover it to z=0.
+        fill = win.buffer(0.35, join_style=2).union(
+            section_window(body, 0.02).buffer(0.05, join_style=2))
         out = boolean("union", body, prism(fill, 0.0, zt))
         out = boolean("difference", out, prism(W_body, -1.0, zt + 0.5))
         check(out, name)
