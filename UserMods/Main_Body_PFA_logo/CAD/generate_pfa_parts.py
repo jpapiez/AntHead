@@ -156,10 +156,11 @@ def chamfered_prism(poly, z0, z1, c):
                         faces.append([a[i], b[j], b[i]])
 
         def cap(rs, idx, up):
-            tv, tf = trimesh.creation.triangulate_polygon(
-                sg.Polygon(rs[0], rs[1:]), engine="earcut")
+            tv, tf = trimesh.creation.triangulate_polygon(sg.Polygon(rs[0], rs[1:]))
             flat, fidx = np.vstack(rs), np.concatenate(idx)
-            at = np.array([fidx[np.argmin(np.linalg.norm(flat - q, axis=1))] for q in tv])
+            near = [np.argmin(np.linalg.norm(flat - q, axis=1)) for q in tv]
+            assert np.allclose(flat[near], tv), "cap triangulation added vertices"
+            at = fidx[near]
             faces.extend(at[tf] if up else at[tf][:, ::-1])
 
         bottom = add(rings, z0)
