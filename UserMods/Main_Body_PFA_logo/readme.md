@@ -24,6 +24,8 @@ shield outline match the stock ones exactly:
 * Main bodies: the Micron window is filled and the PFA window is cut through the logo wall.
 * Diffuser: the Micron logo is removed above the 2.2 mm plate and the PFA logo is extruded to
   the stock 5.2 mm height, inset 0.1 mm from the window (the same clearance the stock diffuser uses).
+  Like all four stock diffusers, the top edge of the logo has a 45 degree lead-in chamfer,
+  0.2 mm tall and 0.2 mm wide (z = 5.0 to 5.2 mm), measured from the stock STLs.
 * Light shield: the Micron hole is filled and the PFA window is cut.
 
 The logo position and rotation are taken from the stock Micron window of each body, so the logo
@@ -55,6 +57,9 @@ The stock logos use strokes and webs of 1.5 mm or more, so this logo is noticeab
   on the bed, so elephant's foot can close the webs; tune first-layer squish or elephant-foot
   compensation, or use a stock logo instead.
 * The diffuser logo pieces are small. Take care when you remove the diffuser from the bed and press it into the body.
+* The diffuser lead-in chamfer is the same size as on the stock diffusers, but on this finer logo it
+  leaves only about 0.2 mm of flat top on the thinnest 0.6 mm strokes. Whether it helps the logo enter the window,
+  and whether those thin tops print cleanly, is not tested.
 
 ## Hardware needed for this mod
 Nothing extra. The hardware is the same as for the stock LED logo option.

@@ -27,6 +27,7 @@ LOGO = dict(H=8.5, sx=1.2, web=0.6, sliver_grow_px=10)
 DIFFUSER_INSET = 0.10     # stock: diffuser logo = window inset 0.1 mm
 DIFFUSER_PLATE_TOP = 2.2  # stock diffuser plate thickness
 DIFFUSER_LOGO_TOP = 5.2
+DIFFUSER_CHAMFER = 0.2    # stock: 45 deg lead-in, 0.2 mm tall x 0.2 mm, on the logo top edge
 SHIELD_PLATE_TOP = 0.7
 BODIES = [("O2", "o2", d) for d in ("sf", "hf", "uhf")] + \
          [("Sherpa", "sherpa", d) for d in ("sf", "hf", "uhf")]
@@ -92,6 +93,118 @@ def prism(poly, z0, z1):
     return m
 
 
+def _mitre(v):
+    """Per-vertex velocity that moves every edge of ring v inwards at unit speed."""
+    e = np.roll(v, -1, axis=0) - v
+    n = np.stack([-e[:, 1], e[:, 0]], axis=1) / np.linalg.norm(e, axis=1)[:, None]
+    n_in, n_out = np.roll(n, 1, axis=0), n
+    return (n_in + n_out) / (1 + np.sum(n_in * n_out, axis=1))[:, None]
+
+
+def _drop_short(v, tol):
+    """Remove edges shorter than tol by cutting convex corners only (never adds material)."""
+    v = list(v)
+    keep = set()
+    while len(v) > 4:
+        k = len(v)
+        short = [(np.linalg.norm(v[(i + 1) % k] - v[i]), i) for i in range(k)
+                 if np.linalg.norm(v[(i + 1) % k] - v[i]) < tol and i not in keep]
+        if not short:
+            break
+        i = min(short)[1]
+        j = (i + 1) % k
+        convex = [(b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]) > 0
+                  for a, b, c in ((v[i - 1], v[i], v[j]), (v[i], v[j], v[(j + 1) % k]))]
+        if all(convex):
+            v[i] = (v[i] + v[j]) / 2
+            del v[j]
+            keep = set()
+        elif any(convex):
+            del v[i if convex[0] else j]
+            keep = set()
+        else:
+            keep.add(i)
+    return np.array(v)
+
+
+def chamfered_prism(poly, z0, z1, c):
+    """Prism of poly from z0 to z1 with a 45 deg chamfer of size c on its top edge.
+
+    Every edge is offset inwards as it rises, so each chamfer face is a planar 45 deg
+    strip. Where a short edge (e.g. a blunted tip) shrinks to nothing before the top,
+    the chamfer is split at that height and the edge's two vertices are merged.
+    """
+    meshes = []
+    for p in (poly.geoms if hasattr(poly, "geoms") else [poly]):
+        p = sg.polygon.orient(p, 1.0)  # material on the left of every ring
+        rings = [_drop_short(np.asarray(r.coords[:-1]), 1e-3) for r in (p.exterior, *p.interiors)]
+        verts, faces = [], []
+
+        def add(rs, z):
+            out = []
+            for r in rs:
+                out.append(np.arange(len(r)) + sum(len(q) for q in verts))
+                verts.append(np.c_[r, np.full(len(r), z)])
+            return out
+
+        def walls(lo, hi):
+            for a, b in zip(lo, hi):
+                for i in range(len(a)):
+                    j = (i + 1) % len(a)
+                    faces.append([a[i], a[j], b[j]])
+                    if b[i] != b[j]:
+                        faces.append([a[i], b[j], b[i]])
+
+        def cap(rs, idx, up):
+            tv, tf = trimesh.creation.triangulate_polygon(sg.Polygon(rs[0], rs[1:]))
+            flat, fidx = np.vstack(rs), np.concatenate(idx)
+            near = [np.argmin(np.linalg.norm(flat - q, axis=1)) for q in tv]
+            assert np.allclose(flat[near], tv), "cap triangulation added vertices"
+            at = fidx[near]
+            faces.extend(at[tf] if up else at[tf][:, ::-1])
+
+        bottom = add(rings, z0)
+        cap(rings, bottom, up=False)
+        cur = add(rings, z1 - c)
+        walls(bottom, cur)
+        d = 0.0
+        while d < c - 1e-9:
+            s = c - d
+            for r in rings:
+                e = np.roll(r, -1, axis=0) - r
+                length = np.linalg.norm(e, axis=1)
+                rate = np.sum((np.roll(_mitre(r), -1, axis=0) - _mitre(r)) * e, axis=1) / length
+                hit = rate < -1e-12
+                if hit.any():
+                    s = min(s, (-length[hit] / rate[hit]).min())
+            new_rings, hi = [], []
+            for r in rings:
+                q = r + s * _mitre(r)
+                gap = np.linalg.norm(np.roll(q, -1, axis=0) - q, axis=1) < 1e-6
+                start = int(np.argmin(gap)) + 1  # first vertex that does not merge into its predecessor
+                group = np.zeros(len(q), int)
+                for k in range(1, len(q)):
+                    i = (start + k) % len(q)
+                    group[i] = group[(i - 1) % len(q)] + (0 if gap[(i - 1) % len(q)] else 1)
+                kept = np.array([q[(start + k) % len(q)] for k in range(len(q))
+                                 if k == 0 or not gap[(start + k - 1) % len(q)]])
+                new_rings.append(kept)
+                hi.append(group)
+            d += s
+            new_idx = add(new_rings, z1 - c + d)
+            walls(cur, [n[g] for n, g in zip(new_idx, hi)])
+            top = sg.Polygon(new_rings[0], new_rings[1:])
+            ref = p.buffer(-d, join_style=2, mitre_limit=50)
+            assert top.is_valid and top.symmetric_difference(ref).area < 1e-3 * ref.area, \
+                "chamfer changes the logo topology"
+            rings, cur = new_rings, new_idx
+        cap(rings, cur, up=True)
+        m = trimesh.Trimesh(np.vstack(verts), np.array(faces))
+        assert m.is_watertight and m.is_volume, "chamfered prism is not a closed solid"
+        meshes.append(m)
+    return trimesh.util.concatenate(meshes)
+
+
 def boolean(op, a, b):
     return getattr(trimesh.boolean, op)([a, b], engine="manifold")
 
@@ -119,10 +232,13 @@ def main():
 
     base = dif.slice_plane([0, 0, DIFFUSER_PLATE_TOP], [0, 0, -1], cap=True)
     new_dif = boolean("union", base,
-                      prism(W_dif.buffer(-DIFFUSER_INSET, join_style=2),
-                            DIFFUSER_PLATE_TOP - 0.2, DIFFUSER_LOGO_TOP))
+                      chamfered_prism(W_dif.buffer(-DIFFUSER_INSET, join_style=2),
+                                      DIFFUSER_PLATE_TOP - 0.2, DIFFUSER_LOGO_TOP,
+                                      DIFFUSER_CHAMFER))
     check(new_dif, "diffuser")
-    new_dif.export(os.path.join(OUT, "[c]_diffuser_PFA_x1.stl"))
+    path = os.path.join(OUT, "[c]_diffuser_PFA_x1.stl")
+    new_dif.export(path)
+    check(trimesh.load(path), "diffuser (reloaded STL)")
 
     ref_body = None
     for folder, kind, duct in BODIES:
